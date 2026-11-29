@@ -45,6 +45,9 @@ def handler(event, context):
                 Body=rows_to_parquet_bytes(silver, key),
                 ContentType="application/octet-stream",
             )
+        else:
+            s3.delete_object(Bucket=bucket, Key=silver_key)  # no stale output on replay
+
         if bad:
             payload = "\n".join(json.dumps(b) for b in bad) + "\n"
             s3.put_object(
@@ -53,6 +56,8 @@ def handler(event, context):
                 Body=gzip.compress(payload.encode("utf-8")),
                 ContentType="application/gzip",
             )
+        else:
+            s3.delete_object(Bucket=bucket, Key=quarantine_key)
 
         result = {"source_key": key, **stats}
         print(json.dumps(result))

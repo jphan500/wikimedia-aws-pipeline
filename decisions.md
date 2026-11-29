@@ -63,44 +63,7 @@ Wikimedia recent-changes pipeline on AWS, built to run on the free tier. This fi
 - **Why:** A per-query data-scanned cap (1 GB) turns a runaway query into an error instead of a bill. Query results expire after 7 days.
 ### D20. Contract test between the writer's schema and the catalog
 - **Why:** The one real drift risk in this design is the Parquet schema in code and the table definition in Terraform disagreeing. CI fails if their column names or types differ.
-## Cost
- 
-Everything is chosen to sit inside always-free or free-plan limits: Lambda, DynamoDB (provisioned 1/1), S3 with lifecycle expiry, Glue Data Catalog, EventBridge, SQS, CloudWatch with short log retention, and Athena with a scan cap. A budget alarm is defined in Terraform.
- 
-| Item | Measured monthly cost |
-|---|---|
-| Total AWS bill | _fill in from Billing after a full month_ |
-| S3 storage (raw, silver) | _fill in_ |
-| Athena data scanned | _fill in_ |
- 
-The free plan ends after six months or when credits run out unless upgraded to a paid plan. The stack is fully reproducible from Terraform, and the README captures sample outputs so the project does not depend on the live account staying up.
- 
-## Known limitations
- 
-- Micro-batch, not continuous streaming (D5).
-- CI role is broader than least privilege (D4).
-- Cross-batch deduplication happens downstream, not at ingest (D16).
-- Single environment, single region, no multi-account setup.
-## Code map
- 
-| File | What it does |
-|---|---|
-| `infra/bootstrap/main.tf` | One-time stack with local state. Creates the Terraform state bucket and the GitHub Actions OIDC provider and role. |
-| `infra/envs/dev/main.tf` | Core stack. Remote-state backend, the data lake bucket (encryption, public access block, lifecycle expiry) and the monthly budget alarm. |
-| `infra/envs/dev/ingest.tf` | Ingest path. Checkpoint table, ingest Lambda with a least-privilege role, log group, and the 5-minute EventBridge schedule. |
-| `infra/envs/dev/process.tf` | Processing path. S3-triggered processing Lambda, the managed pyarrow layer, retry config and the dead-letter queue. |
-| `infra/envs/dev/catalog.tf` | Glue database plus the silver and quarantine tables, using partition projection. |
-| `infra/envs/dev/athena.tf` | Athena workgroup with a per-query scan cap and an enforced results location. |
-| `src/ingest/sse.py` | Pure helpers. Parses server-sent events, reads event timestamps, builds the deterministic S3 key. |
-| `src/ingest/handler.py` | Ingest Lambda. Resumes the Wikimedia stream from the checkpoint until caught up, writes one raw batch, then advances the checkpoint. |
-| `src/process/transform.py` | Pure logic. Parses, filters by wiki, validates, flattens and deduplicates raw events into silver rows and quarantine records. |
-| `src/process/writer.py` | Defines the silver Parquet schema and serializes rows to Parquet bytes. |
-| `src/process/handler.py` | Processing Lambda. For each new raw batch, writes silver Parquet and quarantine files and logs counts. |
-| `tests/` | Unit tests for the helpers, the transform and the writer, plus the catalog-to-schema contract test. |
-| `scripts/make_test_batch.py` | Builds a synthetic raw batch (good, filtered, invalid, duplicate) to test the processor end to end. |
-| `.github/workflows/terraform.yml` | fmt, validate and plan on pull requests; apply on merge to `main`, authenticated through OIDC. |
-| `.github/workflows/python.yml` | Runs ruff and pytest on changes to code, tests or the catalog definition. |
-| `pytest.ini` | Puts both Lambda source folders on the test import path. |
+
  ## Transformation (dbt)
  
 ### D21. dbt on Athena with Hive tables and partition-overwrite incrementals
@@ -128,15 +91,76 @@ The free plan ends after six months or when credits run out unless upgraded to a
 ### D29. Pull requests only parse dbt; there is no separate CI warehouse
 - **Why:** A separate dev environment would double the tables and the Athena cost. PRs run `dbt parse` (no AWS access needed), and full builds run on a schedule from `main`.
 - **Tradeoff:** Model logic is validated against real data only after merge.
-## Add to "Known limitations"
+
+## Operations
  
+### D30. Alert on "data is flowing", not only on errors
+- **Why:** The failure that matters most is silence: a disabled schedule or a dead stream produces no errors at all. The no-data alarm watches events ingested per 30 minutes and treats missing data as a breach, so it fires when nothing runs.
+- **Tradeoff:** It may fire once, with a recovery email, right after a deploy, before the first datapoints arrive.
+### D31. Metrics derived from structured logs, not emitted from code
+- **Why:** The Lambdas already log one JSON line per run. Metric filters turn those fields into custom metrics (`EventsIngested`, `SilverRows`, `QuarantinedRecords`) with no extra SDK calls in the code, and the count stays inside the free custom-metric allowance.
+- **Tradeoff:** The log format is now a contract. Renaming a logged field silently breaks a metric, so the field names are documented in the runbook.
+### D32. Four alarms, email through SNS
+- **Why:** Ingest stalled, ingest erroring, dead-letter queue not empty, quarantine spike. Each maps to a distinct failure and a runbook entry. Recovery emails confirm that a fix worked.
+- **Limits:** Thresholds (100 events per 30 minutes, 10 quarantined per 5 minutes, 3 errors per 15 minutes) are first guesses to tune once I have a baseline. Email is not paging.
+### D33. Idempotent outputs include deletion
+- **Why:** The processor deletes the silver or quarantine file for a batch when that batch produces no rows of that kind. Without this, replaying after a rule change could leave stale files from the previous run that disagree with the new result. S3 DELETE requests are free.
+### D34. Replay invokes the processing Lambda directly, per raw batch
+- **Why:** It is deterministic and controllable: a date range, a dry run, a worker limit, totals, and a list of failures. Re-triggering through S3 copy events would work but gives no feedback and no throttling.
+- **Order of operations:** replay fixes silver; dbt must then be re-run with a longer lookback so the marts catch up.
+### D35. Failure drills, with measured alert latency
+- **Why:** An alarm that has never fired is an assumption. I injected a schema-drift batch, a corrupt batch (dead-letter path) and a stalled schedule, and recorded how long each took to alert and recover.
+| Drill | Injected | Alert received | Recovered |
+|---|---|---|---|
+| Schema drift (20 unknown-type records) | _time_ | _time_ | _time_ |
+| Corrupt batch (dead-letter queue) | _time_ | _time_ | _time_ |
+| Ingest paused | _time_ | _time_ | _time_ |
+
+## Cost
+ 
+Everything is chosen to sit inside always-free or free-plan limits: Lambda, DynamoDB (provisioned 1/1), S3 with lifecycle expiry, Glue Data Catalog, EventBridge, SQS, CloudWatch with short log retention, and Athena with a scan cap. A budget alarm is defined in Terraform.
+ 
+| Item | Measured monthly cost |
+|---|---|
+| Total AWS bill | _fill in from Billing after a full month_ |
+| S3 storage (raw, silver) | _fill in_ |
+| Athena data scanned | _fill in_ |
+ 
+The free plan ends after six months or when credits run out unless upgraded to a paid plan. The stack is fully reproducible from Terraform, and the README captures sample outputs so the project does not depend on the live account staying up.
+ 
+## Known limitations
+ 
+- Micro-batch, not continuous streaming (D5).
+- CI role is broader than least privilege (D4).
+- Cross-batch deduplication happens downstream, not at ingest (D16).
+- Single environment, single region, no multi-account setup.
 - No separate dev/CI environment for dbt (D29).
 - `user_kind` is a heuristic and may drift (D25).
 - Scheduled workflows depend on repository activity (D27).
-## Add to the code map
+- Alerts are email only, with untuned thresholds (D32).
+- Replay reprocesses from raw; it cannot recover events that were never ingested (for example after the stream's retention window).
+- After a replay, the dbt layer must be rebuilt manually (D34).
+
+## Code map
  
 | File | What it does |
 |---|---|
+| `infra/bootstrap/main.tf` | One-time stack with local state. Creates the Terraform state bucket and the GitHub Actions OIDC provider and role. |
+| `infra/envs/dev/main.tf` | Core stack. Remote-state backend, the data lake bucket (encryption, public access block, lifecycle expiry) and the monthly budget alarm. |
+| `infra/envs/dev/ingest.tf` | Ingest path. Checkpoint table, ingest Lambda with a least-privilege role, log group, and the 5-minute EventBridge schedule. |
+| `infra/envs/dev/process.tf` | Processing path. S3-triggered processing Lambda, the managed pyarrow layer, retry config and the dead-letter queue. |
+| `infra/envs/dev/catalog.tf` | Glue database plus the silver and quarantine tables, using partition projection. |
+| `infra/envs/dev/athena.tf` | Athena workgroup with a per-query scan cap and an enforced results location. |
+| `src/ingest/sse.py` | Pure helpers. Parses server-sent events, reads event timestamps, builds the deterministic S3 key. |
+| `src/ingest/handler.py` | Ingest Lambda. Resumes the Wikimedia stream from the checkpoint until caught up, writes one raw batch, then advances the checkpoint. |
+| `src/process/transform.py` | Pure logic. Parses, filters by wiki, validates, flattens and deduplicates raw events into silver rows and quarantine records. |
+| `src/process/writer.py` | Defines the silver Parquet schema and serializes rows to Parquet bytes. |
+| `src/process/handler.py` | Processing Lambda. For each new raw batch, writes silver Parquet and quarantine files and logs counts. |
+| `tests/` | Unit tests for the helpers, the transform and the writer, plus the catalog-to-schema contract test. |
+| `scripts/make_test_batch.py` | Builds a synthetic raw batch (good, filtered, invalid, duplicate) to test the processor end to end. |
+| `.github/workflows/terraform.yml` | fmt, validate and plan on pull requests; apply on merge to `main`, authenticated through OIDC. |
+| `.github/workflows/python.yml` | Runs ruff and pytest on changes to code, tests or the catalog definition. |
+| `pytest.ini` | Puts both Lambda source folders on the test import path. |
 | `dbt/dbt_project.yml` | dbt settings. Default materializations, the incremental strategy and the lookback window. |
 | `dbt/profiles.yml` | Connection settings for Athena. Reads the bucket name from an environment variable; credentials come from the AWS profile or OIDC. |
 | `dbt/packages.yml` | Pins the dbt_utils package used for grain and range tests. |
@@ -152,3 +176,7 @@ The free plan ends after six months or when credits run out unless upgraded to a
 | `dbt/tests/assert_no_future_events.sql` | Singular test. Fails if recent events are timestamped in the future. |
 | `dbt/tests/assert_fct_matches_silver.sql` | Singular test. Reconciles yesterday's fact count against silver. |
 | `.github/workflows/dbt.yml` | Parses on PRs; on a daily schedule runs freshness, `dbt build` and docs generation, then publishes docs to GitHub Pages. |
+| `infra/envs/dev/alerts.tf` | SNS email topic, log-derived metrics, four CloudWatch alarms and a small dashboard. |
+| `scripts/replay.py` | Re-runs the processing Lambda over raw batches for a date range, with a dry-run mode, parallel workers and a totals report. |
+| `scripts/make_drift_batch.py` | Builds a synthetic raw batch of unknown-type records to drill the quarantine alarm. |
+| `RUNBOOK.md` | What each alarm means, how to investigate it, and the routine procedures (replay, DLQ, checkpoint reset, cleanup). |
