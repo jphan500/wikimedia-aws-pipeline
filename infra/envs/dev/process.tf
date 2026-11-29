@@ -31,7 +31,7 @@ data "aws_iam_policy_document" "process" {
     resources = ["${aws_s3_bucket.lake.arn}/raw/wikimedia_recentchange/*"]
   }
   statement {
-    actions = ["s3:PutObject"]
+    actions = ["s3:PutObject", "s3:DeleteObject"]
     resources = [
       "${aws_s3_bucket.lake.arn}/silver/recentchange/*",
       "${aws_s3_bucket.lake.arn}/quarantine/recentchange/*",
