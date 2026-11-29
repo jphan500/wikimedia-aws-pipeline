@@ -1,0 +1,75 @@
+# dbt in CI. On pull requests: parse only (no AWS access). On a daily schedule or on demand:
+# check source freshness, run `dbt build` (models + tests), generate docs. A separate deploy job
+# publishes the docs site to GitHub Pages and holds no AWS permissions.
+name: dbt
+
+on:
+  pull_request:
+    paths: ["dbt/**", ".github/workflows/dbt.yml"]
+  schedule:
+    - cron: "30 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  DBT_PROFILES_DIR: .
+  LAKE_BUCKET: ${{ vars.LAKE_BUCKET }}
+
+jobs:
+  parse:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: dbt
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - run: dbt deps
+      - run: dbt parse
+
+  build:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: dbt
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: us-east-2
+      - run: dbt deps
+      - run: dbt source freshness
+      - run: dbt build
+      - run: dbt docs generate
+      - run: |
+          mkdir -p ../site
+          cp target/index.html target/manifest.json target/catalog.json ../site/
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

@@ -1,0 +1,14 @@
+# Declares the silver table as a dbt source, so models use source() instead of a
+# hardcoded name and `dbt source freshness` can alert if data stops arriving.
+version: 2
+
+sources:
+  - name: lake
+    schema: wiki_pipeline
+    tables:
+      - name: silver_recentchange
+        description: Cleaned English Wikipedia recent changes (Parquet), one row per event, written by the processing Lambda.
+        loaded_at_field: event_ts
+        freshness:
+          warn_after: { count: 30, period: minute }
+          error_after: { count: 2, period: hour }
