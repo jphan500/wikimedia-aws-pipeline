@@ -101,4 +101,54 @@ The free plan ends after six months or when credits run out unless upgraded to a
 | `.github/workflows/terraform.yml` | fmt, validate and plan on pull requests; apply on merge to `main`, authenticated through OIDC. |
 | `.github/workflows/python.yml` | Runs ruff and pytest on changes to code, tests or the catalog definition. |
 | `pytest.ini` | Puts both Lambda source folders on the test import path. |
+ ## Transformation (dbt)
  
+### D21. dbt on Athena with Hive tables and partition-overwrite incrementals
+- **Why:** Rebuilding whole `event_date` partitions is idempotent: running a model twice gives the same result. It needs no row-level upserts, so it works on plain Hive/Parquet tables.
+- **Tradeoff:** No row-level merge. Merge-style incrementals need Iceberg, which I deferred to keep scope to about two weeks.
+### D22. Rebuild a lookback window instead of tracking a high-water mark
+- **Why:** Each run rebuilds the last 2 days (`lookback_days`), which absorbs late events, boundary duplicates and reruns without extra state.
+- **Detail:** Raw and silver are partitioned by the day a batch's first event arrived, so an event's `event_date` can sit in the previous day's `dt` partition. The models read one extra day of `dt` and keep only the wanted `event_date`s, so every rebuilt partition is complete.
+- **Tradeoff:** Slightly more data is re-read each run than a pure watermark would read.
+### D23. Deduplicate after filtering; staging stays a thin view
+- **Why:** A window function in the staging view would stop Athena from pruning partitions when downstream models filter on `dt`, forcing full scans. Dedup runs inside the fact model, after the date filter.
+### D24. Facts and daily aggregates, no dimension tables
+- **Why:** The pipeline covers one wiki and has no slowly changing attributes, so dimension tables would hold only keys. I preferred an honest, smaller model over decorative dimensions.
+- **Revisit if:** more wikis or richer user and page attributes are added.
+### D25. `user_kind` is derived from patterns, and checked against real data
+- **Why:** I classify users as `ip`, `temporary` (accounts starting with `~`) or `registered`. I verified the pattern distribution in the real data before relying on it, because Wikimedia's handling of anonymous editors has been changing.
+- **Tradeoff:** It is a heuristic and may need updating as that rollout continues.
+### D26. A reconciliation test across layers
+- **Why:** A singular test compares yesterday's fact row count with the distinct content-edit count in silver. It catches silent loss or duplication between layers, which column-level tests cannot see.
+### D27. dbt runs on a GitHub Actions schedule, not an orchestrator service
+- **Why:** It is free for public repositories and needs no always-on infrastructure. The scheduled job runs source freshness first, then `dbt build` (models and tests), then docs. A failed run emails the repo owner, which serves as alerting.
+- **Tradeoff:** No dependency-aware backfills or retries beyond what the job does. GitHub can disable scheduled workflows in repositories with no activity for a long period.
+### D28. Docs published to GitHub Pages; the deploy job has no AWS access
+- **Why:** The build job (with AWS access via OIDC) generates static docs and hands them off as an artifact. A separate deploy job publishes them and holds no AWS permissions.
+### D29. Pull requests only parse dbt; there is no separate CI warehouse
+- **Why:** A separate dev environment would double the tables and the Athena cost. PRs run `dbt parse` (no AWS access needed), and full builds run on a schedule from `main`.
+- **Tradeoff:** Model logic is validated against real data only after merge.
+## Add to "Known limitations"
+ 
+- No separate dev/CI environment for dbt (D29).
+- `user_kind` is a heuristic and may drift (D25).
+- Scheduled workflows depend on repository activity (D27).
+## Add to the code map
+ 
+| File | What it does |
+|---|---|
+| `dbt/dbt_project.yml` | dbt settings. Default materializations, the incremental strategy and the lookback window. |
+| `dbt/profiles.yml` | Connection settings for Athena. Reads the bucket name from an environment variable; credentials come from the AWS profile or OIDC. |
+| `dbt/packages.yml` | Pins the dbt_utils package used for grain and range tests. |
+| `dbt/requirements.txt` | Pinned dbt and adapter versions used locally and in CI. |
+| `dbt/macros/lookback_date.sql` | Helper macros that compute date strings for the lookback window, rendered at compile time so Athena can prune partitions. |
+| `dbt/models/sources.yml` | Declares the silver table as a dbt source, with freshness thresholds. |
+| `dbt/models/staging/stg_recentchange.sql` | Thin view. Renames columns and derives `event_date` and `user_kind`. No deduplication. |
+| `dbt/models/marts/fct_edits.sql` | Incremental fact table. One deduplicated row per content edit, rebuilt over the lookback window. |
+| `dbt/models/marts/agg_edits_daily.sql` | Daily rollup by namespace type, user kind and bot flag. |
+| `dbt/models/marts/agg_hourly_bot_share.sql` | Hourly bot share of edits. |
+| `dbt/models/marts/agg_top_pages_daily.sql` | Top 50 most edited main-namespace pages per day. |
+| `dbt/models/**/schema.yml` | Column descriptions and tests (not-null, unique, accepted values, grain checks). |
+| `dbt/tests/assert_no_future_events.sql` | Singular test. Fails if recent events are timestamped in the future. |
+| `dbt/tests/assert_fct_matches_silver.sql` | Singular test. Reconciles yesterday's fact count against silver. |
+| `.github/workflows/dbt.yml` | Parses on PRs; on a daily schedule runs freshness, `dbt build` and docs generation, then publishes docs to GitHub Pages. |

@@ -1,0 +1,16 @@
+# Connection settings for dbt -> Athena. The bucket name comes from an environment
+# variable so no account details live in the repo. Credentials come from your AWS
+# profile locally and from OIDC in GitHub Actions.
+wiki_pipeline:
+  target: dev
+  outputs:
+    dev:
+      type: athena
+      region_name: us-east-2
+      database: awsdatacatalog
+      schema: wiki_pipeline_dbt
+      work_group: wiki-pipeline
+      s3_staging_dir: "s3://{{ env_var('LAKE_BUCKET') }}/athena-results/"
+      s3_data_dir: "s3://{{ env_var('LAKE_BUCKET') }}/dbt-data/"
+      threads: 4
+      num_retries: 2

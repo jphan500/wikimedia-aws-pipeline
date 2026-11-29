@@ -1,0 +1,21 @@
+# Documentation and tests for the staging view. Tests only look at recent partitions
+# (the `where`) so they don't scan all of silver.
+version: 2
+
+models:
+  - name: stg_recentchange
+    description: Thin view over silver. Renamed columns plus event_date and user_kind. Not deduplicated.
+    columns:
+      - name: event_id
+        description: Wikimedia's unique event id (meta.id).
+        data_tests:
+          - not_null:
+              config:
+                where: "dt >= date_format(current_date - interval '3' day, '%Y-%m-%d')"
+      - name: event_type
+        description: edit, new, log, categorize or external.
+        data_tests:
+          - accepted_values:
+              values: ['edit', 'new', 'log', 'categorize', 'external']
+              config:
+                where: "dt >= date_format(current_date - interval '3' day, '%Y-%m-%d')"

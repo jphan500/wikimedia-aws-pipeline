@@ -1,0 +1,49 @@
+# Documentation and tests for the marts: uniqueness of keys, expected values, and the grain
+# of each aggregate (a duplicated grain means a broken rollup).
+version: 2
+
+models:
+  - name: fct_edits
+    description: One row per deduplicated content edit (edit or new page) on English Wikipedia.
+    columns:
+      - name: event_id
+        description: Unique event id. Primary key.
+        data_tests:
+          - unique:
+              config:
+                where: "event_date >= current_date - interval '5' day"
+          - not_null:
+              config:
+                where: "event_date >= current_date - interval '5' day"
+      - name: user_kind
+        description: ip, temporary (account name starts with ~) or registered.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['ip', 'temporary', 'registered']
+              config:
+                where: "event_date >= current_date - interval '5' day"
+
+  - name: agg_edits_daily
+    description: Daily edit counts by namespace type, user kind and bot flag.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          combination_of_columns: [event_date, is_main_namespace, user_kind, is_bot]
+
+  - name: agg_hourly_bot_share
+    description: Edits per hour and the share made by bots.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          combination_of_columns: [event_date, event_hour]
+    columns:
+      - name: bot_share
+        data_tests:
+          - dbt_utils.accepted_range:
+              min_value: 0
+              max_value: 1
+
+  - name: agg_top_pages_daily
+    description: The 50 most edited main-namespace pages per day.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          combination_of_columns: [event_date, rank_in_day]
