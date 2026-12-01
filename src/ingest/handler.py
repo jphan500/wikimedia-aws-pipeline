@@ -35,8 +35,8 @@ def open_stream(start_id):
 
 
 def handler(event, context):
-    max_seconds = int(os.environ.get("MAX_SECONDS", "90"))
-    max_events = int(os.environ.get("MAX_EVENTS", "50000"))
+    max_seconds = int(os.environ.get("MAX_SECONDS", "20"))
+    max_events = int(os.environ.get("MAX_EVENTS", "2000"))
 
     item = table.get_item(Key=CHECKPOINT_KEY).get("Item")
     start_id = item["last_event_id"] if item else None
