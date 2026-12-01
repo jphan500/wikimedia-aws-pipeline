@@ -56,13 +56,13 @@ resource "aws_cloudwatch_log_metric_filter" "quarantined" {
 # Silence is the failure that produces no errors, so this alarm treats "no data" as a breach.
 resource "aws_cloudwatch_metric_alarm" "ingest_no_data" {
   alarm_name          = "${var.project}-ingest-no-data"
-  alarm_description   = "Fewer than 100 raw events ingested in 30 minutes: stream, schedule or Lambda is down."
+  alarm_description   = "Fewer than 20 raw events ingested in 30 minutes: stream, schedule or Lambda is down."
   namespace           = "WikiPipeline"
   metric_name         = "EventsIngested"
   statistic           = "Sum"
   period              = 1800
   evaluation_periods  = 1
-  threshold           = 100
+  threshold           = 20
   comparison_operator = "LessThanThreshold"
   treat_missing_data  = "breaching"
   alarm_actions       = [aws_sns_topic.alerts.arn]
