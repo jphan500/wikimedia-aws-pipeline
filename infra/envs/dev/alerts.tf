@@ -66,7 +66,7 @@ resource "aws_cloudwatch_metric_alarm" "ingest_no_data" {
   comparison_operator = "LessThanThreshold"
   treat_missing_data  = "breaching"
   alarm_actions       = [aws_sns_topic.alerts.arn]
-#  ok_actions          = [aws_sns_topic.alerts.arn]
+  #  ok_actions          = [aws_sns_topic.alerts.arn]
 }
 
 resource "aws_cloudwatch_metric_alarm" "ingest_errors" {
@@ -82,7 +82,7 @@ resource "aws_cloudwatch_metric_alarm" "ingest_errors" {
   comparison_operator = "GreaterThanOrEqualToThreshold"
   treat_missing_data  = "notBreaching"
   alarm_actions       = [aws_sns_topic.alerts.arn]
-#  ok_actions          = [aws_sns_topic.alerts.arn]
+  #  ok_actions          = [aws_sns_topic.alerts.arn]
 }
 
 resource "aws_cloudwatch_metric_alarm" "process_dlq_not_empty" {
@@ -98,7 +98,7 @@ resource "aws_cloudwatch_metric_alarm" "process_dlq_not_empty" {
   comparison_operator = "GreaterThanOrEqualToThreshold"
   treat_missing_data  = "notBreaching"
   alarm_actions       = [aws_sns_topic.alerts.arn]
-#  ok_actions          = [aws_sns_topic.alerts.arn]
+  #  ok_actions          = [aws_sns_topic.alerts.arn]
 }
 
 resource "aws_cloudwatch_metric_alarm" "quarantine_spike" {
@@ -113,7 +113,7 @@ resource "aws_cloudwatch_metric_alarm" "quarantine_spike" {
   comparison_operator = "GreaterThanOrEqualToThreshold"
   treat_missing_data  = "notBreaching"
   alarm_actions       = [aws_sns_topic.alerts.arn]
-#  ok_actions          = [aws_sns_topic.alerts.arn]
+  #  ok_actions          = [aws_sns_topic.alerts.arn]
 }
 
 # ---- Dashboard ----
