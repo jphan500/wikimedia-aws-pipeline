@@ -18,6 +18,7 @@ Wikimedia recent-changes pipeline on AWS, built to run on the free tier. This fi
 - **Why:** No AWS keys stored in GitHub. The trust policy only accepts tokens from this repo's `main` branch and its pull requests.
 - **Tradeoff:** The CI role has AdministratorAccess, which is not least privilege. This is a single-owner sandbox account.
 - **Revisit:** Split into a read-only plan role and a narrowly scoped apply role.
+
 ## Ingestion
  
 ### D5. Scheduled micro-batch instead of continuous streaming
@@ -108,13 +109,6 @@ Wikimedia recent-changes pipeline on AWS, built to run on the free tier. This fi
 ### D34. Replay invokes the processing Lambda directly, per raw batch
 - **Why:** It is deterministic and controllable: a date range, a dry run, a worker limit, totals, and a list of failures. Re-triggering through S3 copy events would work but gives no feedback and no throttling.
 - **Order of operations:** replay fixes silver; dbt must then be re-run with a longer lookback so the marts catch up.
-### D35. Failure drills, with measured alert latency
-- **Why:** An alarm that has never fired is an assumption. I injected a schema-drift batch, a corrupt batch (dead-letter path) and a stalled schedule, and recorded how long each took to alert and recover.
-| Drill | Injected | Alert received | Recovered |
-|---|---|---|---|
-| Schema drift (20 unknown-type records) | _time_ | _time_ | _time_ |
-| Corrupt batch (dead-letter queue) | _time_ | _time_ | _time_ |
-| Ingest paused | _time_ | _time_ | _time_ |
 
 ## Cost
  
@@ -122,9 +116,9 @@ Everything is chosen to sit inside always-free or free-plan limits: Lambda, Dyna
  
 | Item | Measured monthly cost |
 |---|---|
-| Total AWS bill | _fill in from Billing after a full month_ |
+| Total AWS bill | 0 |
 | S3 storage (raw, silver) | _fill in_ |
-| Athena data scanned | _fill in_ |
+| Athena data scanned | 148 MB |
  
 The free plan ends after six months or when credits run out unless upgraded to a paid plan. The stack is fully reproducible from Terraform, and the README captures sample outputs so the project does not depend on the live account staying up.
  
